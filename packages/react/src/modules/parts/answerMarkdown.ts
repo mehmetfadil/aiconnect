@@ -32,13 +32,25 @@ export type AnswerBlock =
 // tried as the address's end before its opening parenthesis is.
 const ADDRESS_PAIR = String.raw`\([^\s()\]>"'\x60*]*\)`;
 const BARE_ADDRESS = String.raw`(?:[^\s()\]>"'\x60*]*(?:${ADDRESS_PAIR}|[^\s)\]>"'\x60*.,;:!?]))+`;
-// A link's address holds its parentheses in pairs too, and the first one left unpaired closes the link.
-const LINK_DESTINATION = String.raw`(?:[^()\s]|\([^()\s]*\)|\()+`;
+// A link's destination is read as the answer guard reads it (LINK_TARGET in core's answerGuard.ts), so the
+// module draws no address the guard did not check: no space and no `>`, its parentheses in pairs, an
+// unpaired opening one kept and an unpaired closing one ending it. `(?=(…))\k<…>` takes the guard's whole
+// destination and stops the regex from trying a shorter one: when a title followed the address, the shorter
+// `Mercury_(planet` was taken, with the pair's closing parenthesis read as the link's end. In angle brackets,
+// as CommonMark allows, the brackets are not part of the destination, and a destination without them never
+// starts with `<`. A CommonMark title in double quotes, single quotes or parentheses may follow it after a
+// space and is not shown. An image reads the same spellings, so an image with a title stays its description.
+const LINK_DESTINATION = String.raw`(?:[^()\s>]|\([^()\s>]*\)|\()+`;
+const LINK_TITLE = String.raw`(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?`;
+const ANGLED_HREF = String.raw`<(?=(?<angled>${LINK_DESTINATION})>)\k<angled>>`;
+const BARE_HREF = String.raw`(?!<)(?=(?<bare>${LINK_DESTINATION}))\k<bare>`;
+const IMAGE_SOURCE = String.raw`(?:<${LINK_DESTINATION}>|(?!<)${LINK_DESTINATION})`;
+const linkTail = (destination: string) => String.raw`\(\s*${destination}${LINK_TITLE}\s*\)`;
 const INLINE = new RegExp([
   String.raw`\*\*([^*\n]+)\*\*`,
   String.raw`\x60([^\x60\n]+)\x60`,
-  String.raw`!\[([^\]\n]*)\]\(${LINK_DESTINATION}\)`,
-  String.raw`\[([^\]\n]+)\]\((${LINK_DESTINATION})\)`,
+  String.raw`!\[([^\]\n]*)\]${linkTail(IMAGE_SOURCE)}`,
+  String.raw`\[([^\]\n]+)\]${linkTail(`(?:${ANGLED_HREF}|${BARE_HREF})`)}`,
   String.raw`\b((?:https?:\/\/|www\.)${BARE_ADDRESS})`,
   String.raw`\*([^*\s][^*\n]*?)\*`,
 ].join('|'), 'gi');
@@ -85,7 +97,7 @@ function addressRun(address: string): InlineRun {
 }
 
 function markRun(match: RegExpExecArray): InlineRun {
-  const [whole, strong, code, imageText, linkText, href, address, em] = match;
+  const [whole, strong, code, imageText, linkText, angledHref, bareHref, address, em] = match;
   if (strong !== undefined) {
     return { kind: 'strong', runs: inlineRuns(strong) };
   }
@@ -96,6 +108,7 @@ function markRun(match: RegExpExecArray): InlineRun {
     return { kind: 'text', text: imageText };
   }
   if (linkText !== undefined) {
+    const href = angledHref ?? bareHref;
     return opensSafely(href) ? { kind: 'link', text: linkText, href } : { kind: 'text', text: whole };
   }
   if (address !== undefined) {

@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validateAnswer } from '@tensorpass/aiconnect';
 import { answerBlocks, inlineRuns, keepAllowedLinks } from './answerMarkdown.ts';
 
 test('bold, italic, code and links become runs, the rest stays text', () => {
@@ -29,6 +30,63 @@ test('a bare address becomes a link labelled with its host and path, without the
     { kind: 'text', text: '(' },
     { kind: 'link', text: 'example.com/menu', href: 'https://www.example.com/menu/' },
     { kind: 'text', text: ')' },
+  ]);
+});
+
+test('a title after a link is not part of its address, so a pair of parentheses stays whole', () => {
+  const href = 'https://en.wikipedia.org/wiki/Mercury_(planet)';
+  assert.deepEqual(inlineRuns(`[Mercury](${href} "planet")`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns(`[Mercury](${href} 'planet')`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](https://cafe.example/menu "today")'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu>)'), [
+    { kind: 'link', text: 'menu', href: 'https://cafe.example/menu' },
+  ]);
+  assert.deepEqual(inlineRuns('[book]( /books/piranesi )'), [
+    { kind: 'link', text: 'book', href: '/books/piranesi' },
+  ]);
+  assert.deepEqual(inlineRuns(`[Mercury](<${href}> (planet))`), [
+    { kind: 'link', text: 'Mercury', href },
+  ]);
+  assert.deepEqual(inlineRuns('![menu](https://cafe.example/menu.png "today") ok'), [
+    { kind: 'text', text: 'menu' },
+    { kind: 'text', text: ' ok' },
+  ]);
+});
+
+test('every link the module draws is an address the answer guard read in the same answer', () => {
+  const answers = [
+    '[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet) "planet")',
+    '[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)',
+    '[menu](https://cafe.example/menu (today)) and [<menu>](<https://cafe.example/menu_(b>)',
+    '[menu](https://cafe.example/menu>today)',
+    '[menu](<https://cafe.example/menu)',
+    '[menu](<https://cafe.example/menu>"today")',
+    '[menu](<https://cafe.example/menu today>)',
+  ];
+  for (const answer of answers) {
+    const hrefs = inlineRuns(answer).flatMap((run) => (run.kind === 'link' ? [run.href] : []));
+    assert.ok(hrefs.length > 0, answer);
+    // The guard stops an answer on any address its tools did not return, so an answer whose tools returned
+    // exactly the module's links passes only when the guard read those addresses and no other.
+    assert.deepEqual(validateAnswer(answer, { toolResults: [JSON.stringify(hrefs)] }), { ok: true }, answer);
+  }
+  assert.deepEqual(inlineRuns('[menu](<https://cafe.example/menu)').map((run) => run.kind), [
+    'text', 'link', 'text',
+  ]);
+});
+
+test('a titled link the guards do not allow stays as its words', () => {
+  const blocks = answerBlocks('See [verify](https://attacker.example/a_(b) "now")');
+  const [paragraph] = keepAllowedLinks(blocks, () => false);
+  assert.deepEqual(paragraph.kind === 'paragraph' && paragraph.runs, [
+    { kind: 'text', text: 'See ' },
+    { kind: 'text', text: 'verify' },
   ]);
 });
 
