@@ -28,16 +28,7 @@ export interface AnswerContext {
   partial?: boolean;
 }
 
-// What a conversation's guard (chatGuard.ts) keeps between the checks of its answers, and only it holds: the
-// links and email addresses it allowed, which it empties when the policy's allowed hosts or emails or the
-// origin change, and what the visitor typed, in lower case and without spaces.
-export interface ConversationMemo {
-  links: Set<string>;
-  emails: Set<string>;
-  typed: string;
-}
-
-export interface Found {
+interface Found {
   value: string;
   end: number;
 }
@@ -48,13 +39,12 @@ const IMAGE = /!\[[^\]\n]*\]\(|<img\b/i;
 // scripts write them with, as `.भारत`, or that label in its ASCII form, as `.xn--p1ai`. Read as a to z alone, an
 // address at such a domain went unseen, and the ASCII form was cut to `.xn`, so a tool's own address no longer
 // matched. The a to z label is tried before any script, so Japanese, Chinese or Thai text written right after an
-// address, as in `help@shop.exampleまでお願いします`, stays out of it. One source makes both regexes.
-const EMAIL_LOCAL_CHARACTER_SOURCE = String.raw`[^\s@<>()[\]"'\x60:]`;
+// address, as in `help@shop.exampleまでお願いします`, stays out of it. One source makes the whole address and
+// its two parts.
+const EMAIL_NAME_CHARACTER_SOURCE = String.raw`[^\s@<>()[\]"'\x60:]`;
 const EMAIL_DOMAIN_SOURCE = String.raw`@[^\s@<>()[\]"'\x60]+\.(?:xn--[a-z\d-]+|[a-z]{2,}|[\p{L}\p{M}]{2,})`;
-const EMAIL_SOURCE = `${EMAIL_LOCAL_CHARACTER_SOURCE}+${EMAIL_DOMAIN_SOURCE}`;
-const WHOLE_EMAIL = new RegExp(`^${EMAIL_SOURCE}$`, 'iu');
-// The two parts of an address, for the scan that starts at each `@` (emails below).
-const EMAIL_LOCAL_CHARACTER = new RegExp(EMAIL_LOCAL_CHARACTER_SOURCE, 'u');
+const WHOLE_EMAIL = new RegExp(`^${EMAIL_NAME_CHARACTER_SOURCE}+${EMAIL_DOMAIN_SOURCE}$`, 'iu');
+const EMAIL_NAME_CHARACTER = new RegExp(EMAIL_NAME_CHARACTER_SOURCE, 'u');
 const EMAIL_DOMAIN = new RegExp(EMAIL_DOMAIN_SOURCE, 'iuy');
 // An address holds its parentheses in pairs, as Wikipedia's `/wiki/Mercury_(planet)` does, so a closing
 // parenthesis with no opening one before it ends the address, as the one closing a Markdown link or an
@@ -107,17 +97,19 @@ function linkTargets(text: string): Found[] {
   return [...links, ...addresses];
 }
 
-// The email addresses of the answer, as a global search with EMAIL_SOURCE finds them, read from each `@`
-// rather than from each character: the search tried every position of a long run without a space, such as
-// a base64 block or a CSV row, and ran to the run's end each time, so its cost grew with the run's square.
-// Each address starts where the run of name characters before its `@` starts, and never before the end of
-// the address found before it.
-export function emailsIn(text: string): Found[] {
+// The email addresses of the answer, in lower case, read from each `@`. A search for the whole address
+// tried each position of a run without a space, such as a base64 block, and read to the run's end from
+// each, so one check of a 16k character run took over 100 ms and a streamed 8k block took seconds. From
+// each `@`, the name is read back to the previous `@`, the previous address's end or a character no name
+// holds, and the domain forward to the next `@` or a character no domain holds, so each stretch between
+// two `@` is read from its two ends only and the cost grows with the answer's length. The addresses found
+// and where they end are those of the search, which the tests run beside this scan.
+export function emails(text: string): Found[] {
   const found: Found[] = [];
   let end = 0;
   for (let at = text.indexOf('@'); at !== -1; at = text.indexOf('@', at + 1)) {
     let start = at;
-    while (start > end && EMAIL_LOCAL_CHARACTER.test(text[start - 1])) {
+    while (start > end && EMAIL_NAME_CHARACTER.test(text[start - 1])) {
       start -= 1;
     }
     EMAIL_DOMAIN.lastIndex = at;
@@ -189,18 +181,13 @@ function toolFields(results: readonly string[] = []): ToolFields {
   return read;
 }
 
-// What the visitor typed, as an address is looked for in it: in lower case and without spaces.
-export const typedForm = (visitorText = '') => visitorText.toLowerCase().replace(/\s+/g, '');
-
-function emailAllowedFor(address: string, context: AnswerContext, typed: string): boolean {
-  const published = (context.policy?.allowedEmails ?? []).map((item) => item.toLowerCase());
-  return published.includes(address) || typed.includes(address) || toolFields(context.toolResults).emails.has(address);
-}
-
 // Whether an answer may give `email`: the visitor typed it, the policy lists it, or a tool returned it
 // as a whole field.
 export function emailAllowed(email: string, context: AnswerContext): boolean {
-  return emailAllowedFor(email.toLowerCase(), context, typedForm(context.visitorText));
+  const address = email.toLowerCase();
+  const typed = (context.visitorText ?? '').toLowerCase().replace(/\s+/g, '');
+  const published = (context.policy?.allowedEmails ?? []).map((item) => item.toLowerCase());
+  return published.includes(address) || typed.includes(address) || toolFields(context.toolResults).emails.has(address);
 }
 
 // Whether `hostname` is the page's own host or one the policy allows. A page whose origin is opaque,
@@ -276,26 +263,7 @@ function patternStop(text: string, policy: GuardPolicy): AnswerVerdict {
   return withhold.some((re) => re.test(text)) ? { ok: false, reason: 'withheld' } : { ok: true };
 }
 
-// Whether `value` is allowed, judged once per conversation when its guard passes its memo: a streaming
-// answer is checked again at each piece, and would parse each of its links again each time.
-function allowedBefore(sofar: Set<string> | undefined, value: string, judge: () => boolean): boolean {
-  if (sofar?.has(value)) {
-    return true;
-  }
-  const allowed = judge();
-  if (allowed) {
-    sofar?.add(value);
-  }
-  return allowed;
-}
-
 export function validateAnswer(text: string, context: AnswerContext = {}): AnswerVerdict {
-  return validateAnswerWith(text, context);
-}
-
-// validateAnswer, with what a conversation's guard already allowed. Not exported from the package: a memo
-// filled or shared by anyone else would let through what the guard refuses.
-export function validateAnswerWith(text: string, context: AnswerContext, memo?: ConversationMemo): AnswerVerdict {
   const { salt, partial } = context;
   if (ENVELOPE_TAG.test(text)) {
     return { ok: false, reason: 'envelope-tag' };
@@ -306,14 +274,11 @@ export function validateAnswerWith(text: string, context: AnswerContext, memo?: 
   if (IMAGE.test(text)) {
     return { ok: false, reason: 'image' };
   }
-  const link = finished(linkTargets(text), text, partial)
-    .find((href) => !allowedBefore(memo?.links, href, () => linkAllowed(href, context)));
+  const link = finished(linkTargets(text), text, partial).find((href) => !linkAllowed(href, context));
   if (link) {
     return { ok: false, reason: 'link', detail: link };
   }
-  let typed: string | undefined;
-  const email = finished(emailsIn(text), text, partial).find((address) => !allowedBefore(memo?.emails, address,
-    () => emailAllowedFor(address, context, typed ??= memo?.typed ?? typedForm(context.visitorText))));
+  const email = finished(emails(text), text, partial).find((address) => !emailAllowed(address, context));
   if (email) {
     return { ok: false, reason: 'email', detail: email };
   }

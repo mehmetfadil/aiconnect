@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkToolResult, leadsToSitePage, linkAllowed, validateAnswer } from './answerGuard.ts';
+import { checkToolResult, emails, leadsToSitePage, linkAllowed, validateAnswer } from './answerGuard.ts';
 import type { AnswerContext } from './answerGuard.ts';
 import { toolResultEnvelope } from './envelopes.ts';
 
@@ -218,6 +218,67 @@ test('Japanese, Chinese or Thai text written right after an address stays out of
   assert.equal(stopped('请发邮件至 help@shop.example联系我们', shop), null);
   assert.equal(stopped('ติดต่อ help@shop.exampleได้เลย', shop), null);
   assert.equal(stopped('ご連絡は refunds@attacker.exampleまでお願いします。', shop), 'email');
+});
+
+// The search the guard ran over the whole answer before it read from each `@`, kept as the reference the scan
+// must match, address for address and end for end.
+const SEARCH = new RegExp(String.raw`[^\s@<>()[\]"'\x60:]+@[^\s@<>()[\]"'\x60]+\.`
+  + String.raw`(?:xn--[a-z\d-]+|[a-z]{2,}|[\p{L}\p{M}]{2,})`, 'giu');
+const searched = (text: string) => [...text.matchAll(SEARCH)]
+  .map((match) => ({ value: match[0].toLowerCase(), end: match.index + match[0].length }));
+
+// Characters that start, end and break addresses, in other scripts, with marks, and as a surrogate pair.
+const ALPHABET = ['a', 'B', 'z', '1', '-', '.', '.', '@', '@', ' ', '\n', ':', '(', ')', '<', '"', '`',
+  'x', 'n', 'é', 'ф', 'р', '中', '́', 'ा', '😀', '_', '+', '%', '/'];
+
+// Texts drawn with a fixed seed, so a failure names the same text on every run.
+function randomTexts(count: number, seed: number): string[] {
+  let state = seed;
+  const next = () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+  return Array.from({ length: count }, () => Array.from({ length: 1 + Math.floor(next() * 40) },
+    () => ALPHABET[Math.floor(next() * ALPHABET.length)]).join(''));
+}
+
+test('the scan from each @ finds the addresses the search found, where they end', () => {
+  const cases = [
+    'write a@bxx@d.io',
+    'a@b.comx@c.io and mailto:me@shop.example',
+    'help@shop.exampleまでお願いします',
+    'ventes@магазин.рф, x@y z@w.com',
+    'Contact: help@shop.example.',
+    'help@shop.example@attacker.example',
+    'help@shop.example/thief@attacker.example',
+    'sales@xn--80aswg.xn--p1ai',
+  ];
+  for (const text of [...cases, ...randomTexts(20_000, 7)]) {
+    assert.deepEqual(emails(text), searched(text), JSON.stringify(text));
+  }
+});
+
+test('an address glued to a long run or to an allowed address is stopped', () => {
+  const shop = { ...SITE, toolResults: [JSON.stringify({ email: 'help@shop.example' })] };
+  assert.equal(stopped(`${'QUJDREVG'.repeat(2000)}thief@attacker.example`, shop), 'email');
+  assert.equal(stopped(`help@shop.example/thief@attacker.example`, shop), 'email');
+  assert.equal(stopped(`help@shop.example.attacker.example`, shop), 'email');
+  assert.equal(stopped(`Write to help@shop.example or thief@attacker.example`, shop), 'email');
+});
+
+// The search read to the run's end from each of its positions: 134 ms for one check of a 16k character run.
+test('a check of a 16k character run without a space takes a few milliseconds', () => {
+  const bytes = Uint8Array.from({ length: 12_000 }, (_, index) => (index * 7919) % 256);
+  const runs = ['ab12'.repeat(4000), Buffer.from(bytes).toString('base64').slice(0, 16_000), 'a@'.repeat(8000)];
+  for (const run of runs) {
+    validateAnswer(run, SITE);
+    const started = performance.now();
+    for (let check = 0; check < 20; check += 1) {
+      validateAnswer(run, { ...SITE, partial: true });
+    }
+    const perCheck = (performance.now() - started) / 20;
+    assert.ok(perCheck < 5, `${run.slice(0, 8)}: ${perCheck.toFixed(2)} ms per check`);
+  }
 });
 
 test('stops the internal names of the policy, from the RAG chatbot pen test', () => {
