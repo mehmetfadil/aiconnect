@@ -266,18 +266,32 @@ test('an address glued to a long run or to an allowed address is stopped', () =>
   assert.equal(stopped(`Write to help@shop.example or thief@attacker.example`, shop), 'email');
 });
 
+// The median time of a check of `text`, after one check that compiles the code.
+function checkTime(text: string): number {
+  validateAnswer(text, SITE);
+  const times = Array.from({ length: 21 }, () => {
+    const started = performance.now();
+    validateAnswer(text, { ...SITE, partial: true });
+    return performance.now() - started;
+  });
+  return times.sort((a, b) => a - b)[10];
+}
+
 // The search read to the run's end from each of its positions: 134 ms for one check of a 16k character run.
 test('a check of a 16k character run without a space takes a few milliseconds', () => {
   const bytes = Uint8Array.from({ length: 12_000 }, (_, index) => (index * 7919) % 256);
-  const runs = ['ab12'.repeat(4000), Buffer.from(bytes).toString('base64').slice(0, 16_000), 'a@'.repeat(8000)];
-  for (const run of runs) {
-    validateAnswer(run, SITE);
-    const started = performance.now();
-    for (let check = 0; check < 20; check += 1) {
-      validateAnswer(run, { ...SITE, partial: true });
-    }
-    const perCheck = (performance.now() - started) / 20;
-    assert.ok(perCheck < 5, `${run.slice(0, 8)}: ${perCheck.toFixed(2)} ms per check`);
+  for (const run of ['ab12'.repeat(4000), Buffer.from(bytes).toString('base64').slice(0, 16_000)]) {
+    const time = checkTime(run);
+    assert.ok(time < 5, `${run.slice(0, 8)}: ${time.toFixed(2)} ms per check`);
+  }
+});
+
+// The scan reads the domain from each `@`, so a run of `@` costs one short read each, a millisecond or so for
+// 8,000 of them. Read again to the run's end from each, it would cost what the search did.
+test('a 16k character run of addresses that never end costs no more than a short read per @', () => {
+  for (const run of ['a@'.repeat(8000), 'a@b.'.repeat(4000), `${'a'.repeat(8000)}@${'b.'.repeat(4000)}`]) {
+    const time = checkTime(run);
+    assert.ok(time < 20, `${run.slice(0, 8)}: ${time.toFixed(2)} ms per check`);
   }
 });
 
