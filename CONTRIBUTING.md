@@ -46,7 +46,7 @@ Run `npm run build` before `npm test`. One test of `@tensorpass/aiconnect-elemen
 | `packages/design` | The `--aic-*` design tokens, the TensorPass mark as geometry and the providers' marks. |
 | `apps/demo` | The bookshop playground. |
 | `integrations/wordpress` | The WordPress plugin. |
-| `integrations/claude-code` | The Claude Code plugin. Its `skills` is a link to the `skills` folder, and `.claude-plugin/marketplace.json` at the root lists it. |
+| `integrations/claude-code` | The Claude Code plugin. Its `skills` is a copy of the `skills` folder, since Git for Windows checks a link out as a text file: after a change under `skills`, `npm run skills:sync` updates it, and `npm run skills:check` in continuous integration fails while they differ. `.claude-plugin/marketplace.json` at the root lists the plugin. |
 
 ## Rules the code follows
 

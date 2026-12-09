@@ -25,6 +25,8 @@ export default tseslint.config(
       '**/dist/**', '**/node_modules/**', '**/.tmp/**', '**/test-results/**',
       // The Web Components script the WordPress plugin copies from packages/elements/dist before it ships.
       'integrations/wordpress/aiconnect/assets/**',
+      // The Claude Code plugin's copy of skills, which npm run skills:check keeps the same as the folder linted here.
+      'integrations/claude-code/skills/**',
     ],
   },
   js.configs.recommended,

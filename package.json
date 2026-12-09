@@ -20,7 +20,9 @@
     "lint": "eslint .",
     "dev": "npm run dev -w @tensorpass/demo",
     "release:check": "node scripts/check-release.mjs",
-    "release:smoke": "node scripts/check-package-install.mjs"
+    "release:smoke": "node scripts/check-package-install.mjs",
+    "skills:sync": "node scripts/sync-plugin-skills.mjs",
+    "skills:check": "node scripts/sync-plugin-skills.mjs --check"
   },
   "engines": {
     "node": ">=26"
