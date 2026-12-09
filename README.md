@@ -512,7 +512,10 @@ Yes. All four packages are available under the `@tensorpass` scope. The install 
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the set up, the layout, the rules the linter enforces and how a pull request is checked. The connectors live in the wallet, so a new AI provider is proposed through the [connector form](https://tensorpass.app/connectors/propose). The [code of conduct](CODE_OF_CONDUCT.md) applies to every space of the project.
 
+The repository needs Node.js 26 or later: on an older Node.js, `npm ci` stops with `EBADENGINE`. Install the dependencies once with `npm ci`, then build before the tests:
+
 ```bash
+npm ci              # install the dependencies
 npm run build       # build every package
 npm test            # unit tests
 npm run lint

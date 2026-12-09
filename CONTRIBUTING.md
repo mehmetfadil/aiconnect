@@ -14,7 +14,7 @@ The connectors, the AI providers the wallet holds, are part of the wallet's code
 
 ## Set up
 
-You need Node.js 26 or later and npm. The repository is one npm workspace.
+You need Node.js 26 or later and npm. The repository is one npm workspace. Its `.npmrc` sets `engine-strict`, so on an older Node.js `npm ci` stops at once with `EBADENGINE` instead of failing later in the build and the tests.
 
 ```bash
 git clone https://github.com/tensorpass/aiconnect.git
