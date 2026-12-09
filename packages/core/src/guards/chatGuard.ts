@@ -6,8 +6,8 @@
 
 import { attachedText, fileText, textOf } from '../chatContent.ts';
 import type { ChatMessage, ContentPart, UserMessage } from '../types.ts';
-import { linkAllowed, validateAnswer } from './answerGuard.ts';
-import type { AnswerContext } from './answerGuard.ts';
+import { linkAllowed, typedForm, validateAnswerWith } from './answerGuard.ts';
+import type { AnswerContext, ConversationMemo } from './answerGuard.ts';
 import { attachmentEnvelope, newSalt, systemPrompt, toolResultEnvelope } from './envelopes.ts';
 import { compilePatterns } from './policy.ts';
 import type { AnswerStop, AnswerVerdict, GuardPolicy, QuestionStop, QuestionVerdict } from './policy.ts';
@@ -74,6 +74,30 @@ function forModel(salt: string, policy: GuardPolicy, messages: ChatMessage[]): C
   });
 }
 
+// The context of each check of a conversation, with the memo of what it allowed. The visitor's text is joined
+// and put in its typed form again only once the visitor adds to it, since a streaming answer is checked at each
+// piece. The memo is emptied when what it was judged under changes: the policy's allowed hosts and emails,
+// which a site may change in place, or the page's origin.
+function checkContext(salt: string, policy: GuardPolicy, typed: readonly string[], returned: readonly string[]) {
+  let visitorText = { parts: 0, text: '' };
+  let judgedUnder = '';
+  const memo: ConversationMemo = { links: new Set(), emails: new Set(), typed: '' };
+  return (partial = false): { context: AnswerContext; memo: ConversationMemo } => {
+    if (visitorText.parts !== typed.length) {
+      visitorText = { parts: typed.length, text: typed.join('\n') };
+      memo.typed = typedForm(visitorText.text);
+    }
+    const origin = globalThis.location?.origin;
+    const under = JSON.stringify([origin, policy.allowedLinkHosts, policy.allowedEmails]);
+    if (under !== judgedUnder) {
+      judgedUnder = under;
+      memo.links.clear();
+      memo.emails.clear();
+    }
+    return { context: { salt, policy, visitorText: visitorText.text, toolResults: returned, origin, partial }, memo };
+  };
+}
+
 export function createChatGuard(policy: GuardPolicy = {}): ChatGuard {
   // Read once here, so a pattern that is not a valid regular expression fails when the chat starts.
   compilePatterns([...policy.denyPatterns ?? [], ...policy.withholdPatterns ?? []]);
@@ -81,14 +105,7 @@ export function createChatGuard(policy: GuardPolicy = {}): ChatGuard {
   const typed: string[] = [];
   const returned: string[] = [];
   const seen = new WeakSet<ChatMessage>();
-  const context = (partial = false): AnswerContext => ({
-    salt,
-    policy,
-    visitorText: typed.join('\n'),
-    toolResults: returned,
-    origin: globalThis.location?.origin,
-    partial,
-  });
+  const check = checkContext(salt, policy, typed, returned);
   return {
     salt,
     policy,
@@ -104,8 +121,14 @@ export function createChatGuard(policy: GuardPolicy = {}): ChatGuard {
       }
     },
     checkQuestion: (question) => validateContent(question, policy),
-    checkAnswer: (answer, partial) => validateAnswer(answer, context(partial)),
-    linkAllowed: (href) => linkAllowed(href, context()),
+    checkAnswer: (answer, partial) => {
+      const { context, memo } = check(partial);
+      return validateAnswerWith(answer, context, memo);
+    },
+    linkAllowed: (href) => {
+      const { context, memo } = check();
+      return memo.links.has(href) || linkAllowed(href, context);
+    },
     toolVisible: (name) => !policy.visibleTools || policy.visibleTools.includes(name),
   };
 }
